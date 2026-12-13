@@ -71,6 +71,49 @@ class DatabaseHelper {
     final rows = await db.query('food_items', orderBy: 'name');
     return rows.map(FoodItem.fromMap).toList();
   }
+  /// True if another food item already uses this name (case-insensitive).
+  Future<bool> _foodNameTaken(String name, {int? excludeId}) async {
+    final db = await database;
+    final rows = await db.query(
+      'food_items',
+      columns: ['id'],
+      where: 'LOWER(name) = LOWER(?) AND id != ?',
+      whereArgs: [name, excludeId ?? -1],
+    );
+    return rows.isNotEmpty;
+  }
+
+  /// Adds a menu item. Returns false if the name is already used.
+  Future<bool> insertFoodItem(FoodItem item) async {
+    if (await _foodNameTaken(item.name)) return false;
+    final db = await database;
+    await db.insert('food_items', {
+      'name': item.name,
+      'price_cents': item.priceCents,
+    });
+    return true;
+  }
+
+  /// Updates a menu item's name and price. Returns false if the new name
+  /// is already used by a different item.
+  Future<bool> updateFoodItem(FoodItem item) async {
+    if (await _foodNameTaken(item.name, excludeId: item.id)) return false;
+    final db = await database;
+    await db.update(
+      'food_items',
+      {'name': item.name, 'price_cents': item.priceCents},
+      where: 'id = ?',
+      whereArgs: [item.id],
+    );
+    return true;
+  }
+
+  /// Deletes a menu item. Saved plans keep their snapshot of it
+  /// (food_item_id becomes NULL via ON DELETE SET NULL).
+  Future<void> deleteFoodItem(int id) async {
+    final db = await database;
+    await db.delete('food_items', where: 'id = ?', whereArgs: [id]);
+  }
 
   // ---------- Order plans ----------
 
