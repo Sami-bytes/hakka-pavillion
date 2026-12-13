@@ -1,12 +1,13 @@
-
 import 'package:flutter/material.dart';
 
 import '../db/database_helper.dart';
 import '../models/food_item.dart';
+import '../models/order_plan.dart';
+import '../models/order_plan_item.dart';
 import '../utils/date_format.dart';
 
 /// Lets the user set a daily target cost, pick a date, and choose food items
-/// without the total ever going over the target.
+/// without the total ever going over the target, then save it as a plan.
 class OrderBuilderScreen extends StatefulWidget {
   const OrderBuilderScreen({super.key});
 
@@ -19,6 +20,7 @@ class _OrderBuilderScreenState extends State<OrderBuilderScreen> {
   DateTime _selectedDate = DateTime.now();
   List<FoodItem>? _menu; // null while loading
   final Set<int> _selectedIds = {};
+  bool _saving = false;
 
   @override
   void initState() {
@@ -28,7 +30,8 @@ class _OrderBuilderScreenState extends State<OrderBuilderScreen> {
 
   @override
   void dispose() {
-    _targetController.dispose(); // controllers hold resources; always release them
+    _targetController
+        .dispose(); // controllers hold resources; always release them
     super.dispose();
   }
 
@@ -77,11 +80,61 @@ class _OrderBuilderScreenState extends State<OrderBuilderScreen> {
     if (newTotal > target) {
       _showMessage(
         'Can\'t add ${item.name} (${item.priceLabel}): total would be '
-            '${formatCents(newTotal)}, over your ${formatCents(target)} target.',
+        '${formatCents(newTotal)}, over your ${formatCents(target)} target.',
       );
       return;
     }
     setState(() => _selectedIds.add(item.id!));
+  }
+
+  /// Validates the selection and saves it as an order plan for the chosen date.
+  Future<void> _savePlan() async {
+    final target = _targetCents;
+    if (target == null) {
+      _showMessage('Enter a target cost first.');
+      return;
+    }
+    if (_selectedIds.isEmpty) {
+      _showMessage('Select at least one item.');
+      return;
+    }
+    if (_totalCents > target) {
+      _showMessage(
+        'Total is over the target. Remove items or raise the target.',
+      );
+      return;
+    }
+
+    // Snapshot each item's name and price at the moment of saving.
+    final plan = OrderPlan(
+      date: toDbDate(_selectedDate),
+      targetCents: target,
+      items: _selectedItems
+          .map(
+            (item) => OrderPlanItem(
+              foodItemId: item.id,
+              itemName: item.name,
+              itemPriceCents: item.priceCents,
+            ),
+          )
+          .toList(),
+    );
+
+    setState(() => _saving = true);
+    try {
+      final replaced = await DatabaseHelper.instance.saveOrderPlan(plan);
+      if (!mounted) return;
+      _showMessage(
+        replaced
+            ? 'Updated the existing plan for ${plan.date}.'
+            : 'Saved order plan for ${plan.date}.',
+      );
+      setState(() => _selectedIds.clear());
+    } catch (e) {
+      if (mounted) _showMessage('Could not save the plan: $e');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   void _showMessage(String text) {
@@ -113,56 +166,75 @@ class _OrderBuilderScreenState extends State<OrderBuilderScreen> {
       body: menu == null
           ? const Center(child: CircularProgressIndicator())
           : Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-            child: TextField(
-              controller: _targetController,
-              keyboardType:
-              const TextInputType.numberWithOptions(decimal: true),
-              decoration: const InputDecoration(
-                labelText: 'Target cost per day',
-                prefixText: '\$ ',
-                border: OutlineInputBorder(),
-              ),
-              onChanged: (_) => setState(() {}), // refresh the totals
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                  child: TextField(
+                    controller: _targetController,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    decoration: const InputDecoration(
+                      labelText: 'Target cost per day',
+                      prefixText: '\$ ',
+                      border: OutlineInputBorder(),
+                    ),
+                    onChanged: (_) => setState(() {}), // refresh the totals
+                  ),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.calendar_today),
+                  title: Text('Date: ${toDbDate(_selectedDate)}'),
+                  trailing: TextButton(
+                    onPressed: _pickDate,
+                    child: const Text('Change'),
+                  ),
+                ),
+                Container(
+                  width: double.infinity,
+                  color: overTarget
+                      ? colors.errorContainer
+                      : colors.primaryContainer,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 12,
+                  ),
+                  child: Text(
+                    _summaryText(target),
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                ),
+                Expanded(
+                  child: ListView.builder(
+                    itemCount: menu.length,
+                    itemBuilder: (context, index) {
+                      final item = menu[index];
+                      return CheckboxListTile(
+                        title: Text(item.name),
+                        subtitle: Text(item.priceLabel),
+                        value: _selectedIds.contains(item.id),
+                        onChanged: (checked) =>
+                            _toggleItem(item, checked ?? false),
+                      );
+                    },
+                  ),
+                ),
+                SafeArea(
+                  top: false,
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: FilledButton.icon(
+                        onPressed: _saving ? null : _savePlan,
+                        icon: const Icon(Icons.save),
+                        label: Text(_saving ? 'Saving...' : 'Save Order Plan'),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
-          ),
-          ListTile(
-            leading: const Icon(Icons.calendar_today),
-            title: Text('Date: ${toDbDate(_selectedDate)}'),
-            trailing: TextButton(
-              onPressed: _pickDate,
-              child: const Text('Change'),
-            ),
-          ),
-          Container(
-            width: double.infinity,
-            color: overTarget ? colors.errorContainer : colors.primaryContainer,
-            padding:
-            const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            child: Text(
-              _summaryText(target),
-              style: Theme.of(context).textTheme.titleSmall,
-            ),
-          ),
-          Expanded(
-            child: ListView.builder(
-              itemCount: menu.length,
-              itemBuilder: (context, index) {
-                final item = menu[index];
-                return CheckboxListTile(
-                  title: Text(item.name),
-                  subtitle: Text(item.priceLabel),
-                  value: _selectedIds.contains(item.id),
-                  onChanged: (checked) =>
-                      _toggleItem(item, checked ?? false),
-                );
-              },
-            ),
-          ),
-        ],
-      ),
     );
   }
 }

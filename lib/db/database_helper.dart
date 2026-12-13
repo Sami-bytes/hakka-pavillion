@@ -3,6 +3,7 @@ import 'package:sqflite/sqflite.dart';
 
 import '../models/food_item.dart';
 import 'seed_data.dart';
+import '../models/order_plan.dart';
 
 /// Single access point for the app's SQLite database.
 class DatabaseHelper {
@@ -68,5 +69,52 @@ class DatabaseHelper {
     final db = await database;
     final rows = await db.query('food_items', orderBy: 'name');
     return rows.map(FoodItem.fromMap).toList();
+  }
+
+  // ---------- Order plans ----------
+
+  /// Saves a plan and its items in one transaction.
+  /// If a plan already exists for that date, it is replaced.
+  /// Returns true if an existing plan was replaced.
+  Future<bool> saveOrderPlan(OrderPlan plan) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      final existing = await txn.query(
+        'order_plans',
+        columns: ['id'],
+        where: 'date = ?',
+        whereArgs: [plan.date],
+      );
+
+      final int planId;
+      if (existing.isEmpty) {
+        planId = await txn.insert('order_plans', {
+          'date': plan.date,
+          'target_cents': plan.targetCents,
+        });
+      } else {
+        planId = existing.first['id'] as int;
+        await txn.update(
+          'order_plans',
+          {'target_cents': plan.targetCents},
+          where: 'id = ?',
+          whereArgs: [planId],
+        );
+        await txn.delete(
+          'order_plan_items',
+          where: 'plan_id = ?',
+          whereArgs: [planId],
+        );
+      }
+
+      for (final item in plan.items) {
+        await txn.insert('order_plan_items', {
+          ...item.toMap(),
+          'id': null, // let SQLite assign a new id
+          'plan_id': planId,
+        });
+      }
+      return existing.isNotEmpty;
+    });
   }
 }
