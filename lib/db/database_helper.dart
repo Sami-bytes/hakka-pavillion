@@ -2,8 +2,9 @@ import 'package:path/path.dart';
 import 'package:sqflite/sqflite.dart';
 
 import '../models/food_item.dart';
-import 'seed_data.dart';
 import '../models/order_plan.dart';
+import '../models/order_plan_item.dart';
+import 'seed_data.dart';
 
 /// Single access point for the app's SQLite database.
 class DatabaseHelper {
@@ -116,5 +117,46 @@ class DatabaseHelper {
       }
       return existing.isNotEmpty;
     });
+  }
+
+  /// Loads the items belonging to one plan.
+  /// DatabaseExecutor works with both a Database and a Transaction.
+  Future<List<OrderPlanItem>> _itemsForPlan(
+      DatabaseExecutor db,
+      int planId,
+      ) async {
+    final rows = await db.query(
+      'order_plan_items',
+      where: 'plan_id = ?',
+      whereArgs: [planId],
+      orderBy: 'id',
+    );
+    return rows.map(OrderPlanItem.fromMap).toList();
+  }
+
+  /// Returns the plan saved for [date] (yyyy-MM-dd), or null if none exists.
+  Future<OrderPlan?> getOrderPlanByDate(String date) async {
+    final db = await database;
+    final rows = await db.query(
+      'order_plans',
+      where: 'date = ?',
+      whereArgs: [date],
+    );
+    if (rows.isEmpty) return null;
+    final planRow = rows.first;
+    final items = await _itemsForPlan(db, planRow['id'] as int);
+    return OrderPlan.fromMap(planRow, items);
+  }
+
+  /// Returns every saved plan, newest date first.
+  Future<List<OrderPlan>> getAllOrderPlans() async {
+    final db = await database;
+    final rows = await db.query('order_plans', orderBy: 'date DESC');
+    final plans = <OrderPlan>[];
+    for (final row in rows) {
+      final items = await _itemsForPlan(db, row['id'] as int);
+      plans.add(OrderPlan.fromMap(row, items));
+    }
+    return plans;
   }
 }

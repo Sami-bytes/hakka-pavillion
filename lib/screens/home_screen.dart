@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'menu_screen.dart';
 import 'order_builder_screen.dart';
+import 'order_plans_screen.dart';
 
 /// Landing screen showing the logo, a welcome message, and navigation buttons.
 class HomeScreen extends StatelessWidget {
@@ -42,6 +43,17 @@ class HomeScreen extends StatelessWidget {
               ),
               icon: const Icon(Icons.shopping_cart),
               label: const Text('Plan an Order'),
+            ),
+            const SizedBox(height: 12),
+            FilledButton.icon(
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (context) => const OrderPlansScreen(),
+                ),
+              ),
+              icon: const Icon(Icons.history),
+              label: const Text('Order Plans'),
             ),
           ],
         ),
