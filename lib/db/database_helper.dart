@@ -202,4 +202,45 @@ class DatabaseHelper {
     }
     return plans;
   }
+
+  /// Updates an existing plan's date, target, and items in one transaction.
+  /// Returns false if a different plan already uses the new date.
+  Future<bool> updateOrderPlan(OrderPlan plan) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      final clash = await txn.query(
+        'order_plans',
+        columns: ['id'],
+        where: 'date = ? AND id != ?',
+        whereArgs: [plan.date, plan.id],
+      );
+      if (clash.isNotEmpty) return false;
+
+      await txn.update(
+        'order_plans',
+        {'date': plan.date, 'target_cents': plan.targetCents},
+        where: 'id = ?',
+        whereArgs: [plan.id],
+      );
+      await txn.delete(
+        'order_plan_items',
+        where: 'plan_id = ?',
+        whereArgs: [plan.id],
+      );
+      for (final item in plan.items) {
+        await txn.insert('order_plan_items', {
+          ...item.toMap(),
+          'id': null,
+          'plan_id': plan.id,
+        });
+      }
+      return true;
+    });
+  }
+
+  /// Deletes a plan. Its items are removed automatically (ON DELETE CASCADE).
+  Future<void> deleteOrderPlan(int id) async {
+    final db = await database;
+    await db.delete('order_plans', where: 'id = ?', whereArgs: [id]);
+  }
 }
